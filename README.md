@@ -18,7 +18,8 @@ npm test               # testes com simulador da ZL Hub (não chama a API real)
 
 Build pelo `Dockerfile` da raiz. Porta `3000`, verificação em `/saude`.
 
-- Variáveis no painel do Doca: `ADMIN_TOKEN` (mín. 24 caracteres), `ZLHUB_API_KEY`, `WEBHOOK_SECRET`, `PARTIDA_ENDERECO`, `PARTIDA_BAIRRO`, `PARTIDA_CIDADE`, `PARTIDA_ESTADO` (opcionais: `ZLHUB_EMPRESA_ID`, `PARTIDA_LAT`, `PARTIDA_LNG`, `PARTIDA_COMPLEMENTO`, `PARTIDA_REFERENCIA`).
+- Variáveis no painel do Doca: `ADMIN_TOKEN` (mín. 24 caracteres), `ZLHUB_API_KEY`, `WEBHOOK_SECRET`, `LOJAS` (opcional: `ZLHUB_EMPRESA_ID`).
+- `LOJAS` é uma lista JSON em uma linha; cada loja tem `id`, `nome`, `endereco`, `bairro`, `cidade`, `estado` e, opcionais, `complemento`, `referencia`, `lat`, `lng`. Exemplo em `.env.example`. O serviço não sobe se a lista estiver inválida.
 - Montar volume persistente em `/data` (pedidos ficam em `/data/entregas.json`); sem volume, os pedidos somem a cada deploy.
 - Depois do primeiro deploy: `POST /admin/registrar-webhook` com `{"base_url":"https://<domínio-no-doca>"}`.
 
@@ -27,9 +28,10 @@ Build pelo `Dockerfile` da raiz. Porta `3000`, verificação em `/saude`.
 | Método | Rota | O quê |
 |---|---|---|
 | GET | `/saude` | Verificação (pública) |
-| POST | `/cotar` | Estimativa: `{destino:{endereco,bairro,cidade,estado,lat?,lng?}, categoria_id?, com_retorno?, data?, hora?, partida?}` |
-| POST | `/pedidos` | Abre entrega: `{atendimento_id, forma_pagamento, categoria_id, destino, cliente:{nome,telefone}, estimativa, valor_cobrar?, observacao?, codigo_confirmacao?, exigir_codigo_confirmacao?, info_antes_aceite?, data?, hora?}` |
-| GET | `/pedidos?status=&limit=` | Lista pedidos registrados |
+| GET | `/lojas` | Lojas cadastradas |
+| POST | `/cotar` | Estimativa: `{loja_id, destino:{endereco,bairro,cidade,estado,lat?,lng?}, categoria_id?, com_retorno?, data?, hora?}` |
+| POST | `/pedidos` | Abre entrega: `{loja_id, atendimento_id, forma_pagamento, categoria_id, destino, cliente:{nome,telefone}, estimativa, valor_cobrar?, observacao?, codigo_confirmacao?, exigir_codigo_confirmacao?, info_antes_aceite?, data?, hora?}` |
+| GET | `/pedidos?status=&loja_id=&limit=` | Lista pedidos registrados |
 | GET | `/pedidos/:id_mch` | Pedido + eventos (consulta status na ZL Hub, exceto `?atualizar=0`) |
 | GET | `/pedidos/:id_mch/posicao` | Posição do entregador |
 | POST | `/pedidos/:id_mch/cancelar` | `{motivo}` — bloqueado se finalizada/cancelada/não atendida |
@@ -38,6 +40,7 @@ Build pelo `Dockerfile` da raiz. Porta `3000`, verificação em `/saude`.
 
 ## Regras aplicadas
 
+- `loja_id` obrigatório quando há mais de uma loja (com uma só, é opcional).
 - Pedido só com cotação (`estimativa` da resposta de `/cotar`).
 - Uma entrega ativa por atendimento (409 se houver; `permitir_outro: true` libera).
 - `id_externo` da parada = ID do atendimento do omni.
@@ -48,5 +51,5 @@ Build pelo `Dockerfile` da raiz. Porta `3000`, verificação em `/saude`.
 
 - Chave de teste válida: a chave publicada na documentação responde "Falha na autenticação" (testado em 10/12/2026).
 - Formato do retorno de `/token` (o código aceita `token`, `access_token`, `response.token`).
-- Lista de `categoria_id`, `empresa_id` (`ZLHUB_EMPRESA_ID`), payload do webhook, endereço(s) de partida.
+- Lista de `categoria_id`, `empresa_id` (`ZLHUB_EMPRESA_ID`), payload do webhook.
 - Armazenamento em arquivo JSON serve só para desenvolvimento; trocar por banco antes de abrir aos atendentes.

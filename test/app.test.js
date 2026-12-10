@@ -33,7 +33,7 @@ function fakeZl() {
 async function setup() {
   const z = fakeZl();
   const zl = createZlHub({ baseUrl: 'http://zl.test', apiKey: 'k', fetchImpl: z.fetchImpl });
-  const cfg = { adminToken: ADMIN, webhookSecret: 'segredo', partida: { endereco: 'Rua A, 1', bairro: 'Centro', cidade: 'Montes Claros', estado: 'MG' } };
+  const cfg = { adminToken: ADMIN, webhookSecret: 'segredo', lojas: [{ id: 'l1', nome: 'Loja 1', endereco: 'Rua A, 1', bairro: 'Centro', cidade: 'Montes Claros', estado: 'MG' }, { id: 'l2', nome: 'Loja 2', endereco: 'Rua C, 3', bairro: 'Major Prates', cidade: 'Montes Claros', estado: 'MG' }] };
   const server = http.createServer(createApp({ cfg, zl, store: createStore(null), log: { error() {} } }));
   await new Promise((r) => server.listen(0, r));
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -45,7 +45,7 @@ async function setup() {
 }
 
 const destino = { endereco: 'Rua B, 2', bairro: 'Jaraguá', cidade: 'Montes Claros', estado: 'MG' };
-const pedido = (extra = {}) => ({ atendimento_id: '999', forma_pagamento: 'X', categoria_id: 3, destino, cliente: { nome: 'Fulano', telefone: '38999999999' }, estimativa: { estimativa_valor: 12.5, estimativa_minutos: 9, estimativa_km: 3.1 }, ...extra });
+const pedido = (extra = {}) => ({ loja_id: 'l1', atendimento_id: '999', forma_pagamento: 'X', categoria_id: 3, destino, cliente: { nome: 'Fulano', telefone: '38999999999' }, estimativa: { estimativa_valor: 12.5, estimativa_minutos: 9, estimativa_km: 3.1 }, ...extra });
 
 test('extractToken aceita formatos comuns', () => {
   assert.equal(extractToken({ token: 'a' }), 'a');
@@ -61,9 +61,10 @@ test('rotas exigem token de administrador', async () => {
   t.close();
 });
 
-test('cotar usa a partida padrão e repassa a estimativa', async () => {
+test('cotar usa a loja escolhida e repassa a estimativa', async () => {
   const t = await setup();
-  const r = await t.req('POST', '/cotar', { destino, categoria_id: 3 });
+  const r = await t.req('POST', '/cotar', { loja_id: 'l1', destino, categoria_id: 3 });
+  assert.equal(r.json.data.loja.nome, 'Loja 1');
   assert.equal(r.status, 200);
   assert.equal(r.json.data.estimativa_valor, 12.5);
   const c = t.z.calls.find((x) => x.path === 'estimativa');
@@ -75,7 +76,7 @@ test('cotar usa a partida padrão e repassa a estimativa', async () => {
 
 test('cotar valida destino', async () => {
   const t = await setup();
-  const r = await t.req('POST', '/cotar', { destino: { endereco: 'x' } });
+  const r = await t.req('POST', '/cotar', { loja_id: 'l1', destino: { endereco: 'x' } });
   assert.equal(r.status, 400);
   assert.deepEqual(r.json.campos, ['destino.bairro', 'destino.cidade', 'destino.estado']);
   t.close();
@@ -112,9 +113,9 @@ test('forma de pagamento inválida e código de confirmação', async () => {
 
 test('token vencido é renovado após 401', async () => {
   const t = await setup();
-  await t.req('POST', '/cotar', { destino });
+  await t.req('POST', '/cotar', { loja_id: 'l1', destino });
   t.z.expire();
-  const r = await t.req('POST', '/cotar', { destino });
+  const r = await t.req('POST', '/cotar', { loja_id: 'l1', destino });
   assert.equal(r.status, 200);
   t.close();
 });
@@ -136,5 +137,21 @@ test('posição do entregador', async () => {
   await t.req('POST', '/pedidos', pedido());
   const r = await t.req('GET', '/pedidos/140/posicao');
   assert.equal(r.json.data.lat_condutor, '-1');
+  t.close();
+});
+
+test('várias lojas: exige loja_id, valida e usa a loja certa', async () => {
+  const t = await setup();
+  const sem = await t.req('POST', '/cotar', { destino });
+  assert.equal(sem.status, 400);
+  assert.equal(sem.json.lojas.length, 2);
+  assert.equal((await t.req('POST', '/cotar', { loja_id: 'x', destino })).status, 400);
+  await t.req('POST', '/cotar', { loja_id: 'l2', destino });
+  assert.equal(t.z.calls.filter((c) => c.path === 'estimativa').at(-1).body.bairro_partida, 'Major Prates');
+  const p = await t.req('POST', '/pedidos', pedido({ loja_id: 'l2' }));
+  assert.equal(p.json.data.loja_id, 'l2');
+  assert.equal(t.z.calls.find((c) => c.path === 'abrir_entrega').body.partida.endereco, 'Rua C, 3');
+  assert.equal((await t.req('GET', '/pedidos?loja_id=l1')).json.data.length, 0);
+  assert.equal((await t.req('GET', '/lojas')).json.data.length, 2);
   t.close();
 });

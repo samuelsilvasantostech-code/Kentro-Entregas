@@ -15,8 +15,8 @@ export function createStore(file) {
   }
 
   return {
-    listPedidos: ({ status, limit = 100 } = {}) =>
-      db.pedidos.filter((p) => !status || p.status === status).slice(-limit).reverse(),
+    listPedidos: ({ status, loja_id, limit = 100 } = {}) =>
+      db.pedidos.filter((p) => (!status || p.status === status) && (!loja_id || p.loja_id === String(loja_id))).slice(-limit).reverse(),
     getPedido: (idMch) => db.pedidos.find((p) => p.id_mch === String(idMch)) || null,
     findAtivoPorAtendimento: (atendimentoId) =>
       db.pedidos.find((p) => p.atendimento_id === String(atendimentoId) && !['F', 'C', 'N'].includes(p.status)) || null,

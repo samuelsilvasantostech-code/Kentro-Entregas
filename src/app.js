@@ -18,9 +18,21 @@ function need(obj, fields, prefix = '') {
   if (faltam.length) throw new HttpError(400, 'Campos obrigatórios ausentes', { campos: faltam.map((f) => prefix + f) });
 }
 
+// Loja de partida: loja_id obrigatório quando há mais de uma loja cadastrada.
+function lojaDe(body, cfg) {
+  const lojas = cfg.lojas || [];
+  if (body.loja_id !== undefined && body.loja_id !== '') {
+    const l = lojas.find((x) => String(x.id) === String(body.loja_id));
+    if (!l) throw new HttpError(400, 'loja_id não encontrado', { lojas: lojas.map((x) => ({ id: x.id, nome: x.nome })) });
+    return l;
+  }
+  if (lojas.length === 1) return lojas[0];
+  throw new HttpError(400, lojas.length ? 'Informe loja_id' : 'Nenhuma loja configurada (variável LOJAS)', { lojas: lojas.map((x) => ({ id: x.id, nome: x.nome })) });
+}
+
 function partidaDe(body, cfg) {
-  const p = { ...cfg.partida, ...(body.partida || {}) };
-  need(p, ['endereco', 'bairro', 'cidade', 'estado'], 'partida.');
+  const p = lojaDe(body, cfg);
+  need(p, ['endereco', 'bairro', 'cidade', 'estado'], `lojas[${p.id}].`);
   return p;
 }
 
@@ -85,7 +97,12 @@ export function createApp({ cfg, zl, store, log = console }) {
 
   route('GET', '/saude', () => ({ ok: true }), { publico: true });
 
-  route('POST', '/cotar', async ({ body }) => zl.estimativa(montarEstimativa(body, cfg)));
+  route('GET', '/lojas', () => (cfg.lojas || []).map(({ id, nome, endereco, bairro, cidade, estado }) => ({ id, nome, endereco, bairro, cidade, estado })));
+
+  route('POST', '/cotar', async ({ body }) => {
+    const loja = lojaDe(body, cfg);
+    return { loja: { id: loja.id, nome: loja.nome }, ...(await zl.estimativa(montarEstimativa(body, cfg))) };
+  });
 
   route('POST', '/pedidos', async ({ body }) => {
     if (!body?.estimativa && !body?.sem_cotacao) throw new HttpError(400, 'Cote antes de pedir: envie "estimativa" (resposta de /cotar)');
@@ -97,14 +114,14 @@ export function createApp({ cfg, zl, store, log = console }) {
     if (!idMch) throw new HttpError(502, 'ZL Hub não devolveu id_mch', { resposta: r });
     const agora = new Date().toISOString();
     return store.addPedido({
-      id_mch: idMch, atendimento_id: String(body.atendimento_id), cliente: body.cliente, destino: body.destino,
+      id_mch: idMch, atendimento_id: String(body.atendimento_id), loja_id: String(lojaDe(body, cfg).id), cliente: body.cliente, destino: body.destino,
       forma_pagamento: body.forma_pagamento, categoria_id: body.categoria_id, valor_cobrar: body.valor_cobrar ?? null,
       estimativa: body.estimativa || null, programada: !!(body.data && body.hora),
       status: 'P', status_nome: STATUS.P, criado_por: body.criado_por || 'admin', criado_em: agora, atualizado_em: agora,
     });
   });
 
-  route('GET', '/pedidos', ({ query }) => store.listPedidos({ status: query.get('status') || undefined, limit: Number(query.get('limit')) || 100 }));
+  route('GET', '/pedidos', ({ query }) => store.listPedidos({ status: query.get('status') || undefined, loja_id: query.get('loja_id') || undefined, limit: Number(query.get('limit')) || 100 }));
 
   route('GET', '/pedidos/:id', async ({ params, query }) => {
     const p = store.getPedido(params.id);
