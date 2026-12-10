@@ -171,3 +171,20 @@ test('chave ZL Hub recusada vira 502 (não confunde com ADMIN_TOKEN)', async () 
   assert.equal(j.status_zlhub, 401);
   server.close();
 });
+
+test('auto: descobre que a ZL Hub exige Bearer', async () => {
+  const fetchImpl = async (url, opts) => {
+    const path = new URL(url).pathname.slice(1);
+    const r = (code, obj) => ({ status: code, text: async () => JSON.stringify(obj) });
+    if (path === 'token') return r(200, { success: true, response: { token: 'XYZ' } });
+    return opts.headers.authorization === 'Bearer XYZ' ? r(200, { success: true, response: { estimativa_valor: 1 } }) : r(401, { mensagem: 'Falha na autenticação' });
+  };
+  const logs = [];
+  const zl = createZlHub({ baseUrl: 'http://zl.test', apiKey: 'k', fetchImpl, log: { info: (m) => logs.push(m) } });
+  assert.equal((await zl.estimativa({})).estimativa_valor, 1);
+  assert.ok(logs.some((m) => m.includes('bearer')));
+  assert.ok(logs.some((m) => m.includes('response.token:string(3)')));
+  assert.ok(!logs.join().includes('XYZ'));
+  const r2 = await zl.estimativa({});
+  assert.equal(r2.estimativa_valor, 1);
+});

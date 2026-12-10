@@ -39,7 +39,7 @@ function carregarLojas() {
 }
 if (!cfg.adminToken || cfg.adminToken.length < 24) { console.error('ADMIN_TOKEN ausente ou curto (mín. 24 caracteres)'); process.exit(1); }
 
-const zl = createZlHub({ baseUrl: env.ZLHUB_BASE_URL || 'https://integracao.zlhub.com.br', apiKey: env.ZLHUB_API_KEY });
+const zl = createZlHub({ baseUrl: env.ZLHUB_BASE_URL || 'https://integracao.zlhub.com.br', apiKey: env.ZLHUB_API_KEY, authScheme: (env.ZLHUB_AUTH_SCHEME || 'auto').toLowerCase() });
 const store = createStore(env.DATA_FILE || './data/entregas.json');
 const port = Number(env.PORT) || 3000;
 http.createServer(createApp({ cfg, zl, store })).listen(port, () =>
