@@ -187,7 +187,7 @@ export function createApp({ cfg, zl, store, log = console }) {
       send(200, { ok: true, data: out });
     } catch (e) {
       if (e instanceof HttpError) return send(e.status, { ok: false, erro: e.message, ...e.extra });
-      if (e instanceof ZlHubError) return send(e.status >= 500 || e.status < 400 ? 502 : e.status, { ok: false, erro: e.message, origem: 'zlhub', detalhe: e.body });
+      if (e instanceof ZlHubError) return send(e.status === 400 || e.status === 404 ? e.status : 502, { ok: false, erro: e.message, origem: 'zlhub', status_zlhub: e.status, detalhe: e.body });
       log.error(e);
       send(500, { ok: false, erro: 'Erro interno' });
     }

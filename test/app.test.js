@@ -157,3 +157,17 @@ test('várias lojas: exige loja_id, valida e usa a loja certa', async () => {
   assert.equal((await t.req('GET', '/lojas')).json.data.length, 2);
   t.close();
 });
+
+test('chave ZL Hub recusada vira 502 (não confunde com ADMIN_TOKEN)', async () => {
+  const z = fakeZl();
+  const zl = createZlHub({ baseUrl: 'http://zl.test', apiKey: 'errada', fetchImpl: z.fetchImpl });
+  const cfg = { adminToken: ADMIN, lojas: [{ id: 'l1', nome: 'L', endereco: 'R', bairro: 'B', cidade: 'C', estado: 'MG' }] };
+  const server = http.createServer(createApp({ cfg, zl, store: createStore(null), log: { error() {} } }));
+  await new Promise((r) => server.listen(0, r));
+  const res = await fetch(`http://127.0.0.1:${server.address().port}/cotar`, { method: 'POST', headers: { authorization: 'Bearer ' + ADMIN }, body: JSON.stringify({ destino }) });
+  const j = await res.json();
+  assert.equal(res.status, 502);
+  assert.equal(j.origem, 'zlhub');
+  assert.equal(j.status_zlhub, 401);
+  server.close();
+});
