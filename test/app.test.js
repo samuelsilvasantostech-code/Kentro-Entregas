@@ -213,3 +213,18 @@ test('filtra pedidos por atendimento', async () => {
   assert.equal((await t.req('GET', '/pedidos?atendimento_id=1')).json.data.length, 0);
   t.close();
 });
+
+test('ZL Hub fora do ar: tenta 2 vezes e devolve 504 com mensagem clara', async () => {
+  let n = 0;
+  const fetchImpl = async () => { n++; const e = new TypeError('fetch failed'); e.cause = { code: 'UND_ERR_CONNECT_TIMEOUT' }; throw e; };
+  const zl = createZlHub({ baseUrl: 'http://zl.test', apiKey: 'k', fetchImpl, log: {} });
+  const cfg = { adminToken: ADMIN, lojas: [{ id: 'l1', nome: 'L', endereco: 'R', bairro: 'B', cidade: 'C', estado: 'MG' }] };
+  const server = http.createServer(createApp({ cfg, zl, store: createStore(null), log: { error() {} } }));
+  await new Promise((r) => server.listen(0, r));
+  const res = await fetch(`http://127.0.0.1:${server.address().port}/cotar`, { method: 'POST', headers: { authorization: 'Bearer ' + ADMIN }, body: JSON.stringify({ destino }) });
+  const j = await res.json();
+  assert.equal(res.status, 504);
+  assert.match(j.erro, /não respondeu.*UND_ERR_CONNECT_TIMEOUT/);
+  assert.equal(n, 2);
+  server.close();
+});

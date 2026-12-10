@@ -37,7 +37,19 @@ export function createZlHub({ baseUrl, apiKey, fetchImpl = fetch, now = Date.now
     if (query) for (const [k, v] of Object.entries(query)) url.searchParams.set(k, String(v));
     const headers = { 'content-type': 'application/json', accept: 'application/json' };
     if (auth) { await getToken(); headers.authorization = authHeader(); }
-    const res = await fetchImpl(url, { method, headers, body: body ? JSON.stringify(body) : undefined });
+    // Falha de rede (sem resposta): tenta mais uma vez; persistindo, vira erro 504 claro.
+    let res;
+    for (let tentativa = 1; ; tentativa++) {
+      try {
+        res = await fetchImpl(url, { method, headers, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(20000) });
+        break;
+      } catch (e) {
+        const causa = e?.cause?.code || e?.name || e?.message;
+        log.error?.(`ZL Hub sem resposta em ${path} (tentativa ${tentativa}): ${causa}`);
+        if (tentativa >= 2) throw new ZlHubError(`ZL Hub não respondeu (${causa}). Tente novamente em instantes.`, 504);
+        await new Promise((r) => setTimeout(r, 1500));
+      }
+    }
     const text = await res.text();
     let data;
     try { data = text ? JSON.parse(text) : {}; } catch { data = { raw: text }; }
