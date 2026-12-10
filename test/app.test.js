@@ -1,0 +1,140 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { createZlHub, extractToken } from '../src/zlhub.js';
+import { createStore } from '../src/store.js';
+import { createApp } from '../src/app.js';
+
+const ADMIN = 'a'.repeat(32);
+
+// Simulador da ZL Hub
+function fakeZl() {
+  const calls = [];
+  let status = 'D';
+  let tokenN = 0;
+  const fetchImpl = async (url, opts) => {
+    const path = new URL(url).pathname.slice(1);
+    const body = opts.body ? JSON.parse(opts.body) : null;
+    calls.push({ path, body, auth: opts.headers.authorization, query: new URL(url).search });
+    const r = (code, obj) => ({ status: code, text: async () => JSON.stringify(obj) });
+    if (path === 'token') return body.api_key === 'k' ? r(200, { token: 'T' + ++tokenN }) : r(401, { message: 'Falha na autenticação' });
+    if (opts.headers.authorization !== 'T' + tokenN) return r(401, { success: false, errors: [{ code: 'B4', message: 'Não autorizado' }] });
+    if (path === 'estimativa') return r(200, { success: true, response: { estimativa_valor: 12.5, estimativa_minutos: 9, estimativa_km: 3.1 } });
+    if (path === 'abrir_entrega') return r(200, { success: true, response: { id_mch: 140 } });
+    if (path === 'status_entrega') return r(200, { success: true, response: { status, fase: 'x' } });
+    if (path === 'posicao_entregador') return r(200, { success: true, response: { lat_condutor: '-1', lng_condutor: '-2', condutor_id: '5' } });
+    if (path === 'cancelar_entrega') return r(200, { success: true, response: { status: 'success' } });
+    if (path === 'webhook_entrega') return r(200, { success: true });
+    return r(404, {});
+  };
+  return { calls, fetchImpl, setStatus: (s) => { status = s; }, expire: () => { tokenN++; } };
+}
+
+async function setup() {
+  const z = fakeZl();
+  const zl = createZlHub({ baseUrl: 'http://zl.test', apiKey: 'k', fetchImpl: z.fetchImpl });
+  const cfg = { adminToken: ADMIN, webhookSecret: 'segredo', partida: { endereco: 'Rua A, 1', bairro: 'Centro', cidade: 'Montes Claros', estado: 'MG' } };
+  const server = http.createServer(createApp({ cfg, zl, store: createStore(null), log: { error() {} } }));
+  await new Promise((r) => server.listen(0, r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const req = async (method, path, body, token = ADMIN) => {
+    const res = await fetch(base + path, { method, headers: { 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    return { status: res.status, json: await res.json() };
+  };
+  return { z, req, close: () => server.close() };
+}
+
+const destino = { endereco: 'Rua B, 2', bairro: 'Jaraguá', cidade: 'Montes Claros', estado: 'MG' };
+const pedido = (extra = {}) => ({ atendimento_id: '999', forma_pagamento: 'X', categoria_id: 3, destino, cliente: { nome: 'Fulano', telefone: '38999999999' }, estimativa: { estimativa_valor: 12.5, estimativa_minutos: 9, estimativa_km: 3.1 }, ...extra });
+
+test('extractToken aceita formatos comuns', () => {
+  assert.equal(extractToken({ token: 'a' }), 'a');
+  assert.equal(extractToken({ response: { access_token: 'b' } }), 'b');
+  assert.equal(extractToken({ message: 'x' }), null);
+});
+
+test('rotas exigem token de administrador', async () => {
+  const t = await setup();
+  assert.equal((await t.req('GET', '/pedidos', null, null)).status, 401);
+  assert.equal((await t.req('GET', '/pedidos', null, 'errado')).status, 401);
+  assert.equal((await t.req('GET', '/saude', null, null)).status, 200);
+  t.close();
+});
+
+test('cotar usa a partida padrão e repassa a estimativa', async () => {
+  const t = await setup();
+  const r = await t.req('POST', '/cotar', { destino, categoria_id: 3 });
+  assert.equal(r.status, 200);
+  assert.equal(r.json.data.estimativa_valor, 12.5);
+  const c = t.z.calls.find((x) => x.path === 'estimativa');
+  assert.equal(c.body.endereco_partida, 'Rua A, 1');
+  assert.equal(c.body.bairro_desejado, 'Jaraguá');
+  assert.equal(c.auth, 'T1');
+  t.close();
+});
+
+test('cotar valida destino', async () => {
+  const t = await setup();
+  const r = await t.req('POST', '/cotar', { destino: { endereco: 'x' } });
+  assert.equal(r.status, 400);
+  assert.deepEqual(r.json.campos, ['destino.bairro', 'destino.cidade', 'destino.estado']);
+  t.close();
+});
+
+test('pedido: exige cotação, cria, bloqueia duplicado, cancela', async () => {
+  const t = await setup();
+  assert.equal((await t.req('POST', '/pedidos', pedido({ estimativa: undefined }))).status, 400);
+  const r = await t.req('POST', '/pedidos', pedido());
+  assert.equal(r.status, 200);
+  assert.equal(r.json.data.id_mch, '140');
+  const enviado = t.z.calls.find((x) => x.path === 'abrir_entrega').body;
+  assert.equal(enviado.paradas[0].id_externo, '999');
+  assert.equal(enviado.estimativas.estimativa_valor, 12.5);
+  assert.equal((await t.req('POST', '/pedidos', pedido())).status, 409);
+
+  const g = await t.req('GET', '/pedidos/140');
+  assert.equal(g.json.data.status, 'D');
+  assert.equal(g.json.data.status_nome, 'Distribuindo');
+
+  assert.equal((await t.req('POST', '/pedidos/140/cancelar', {})).status, 400);
+  const c = await t.req('POST', '/pedidos/140/cancelar', { motivo: 'teste' });
+  assert.equal(c.json.data.status, 'C');
+  assert.equal((await t.req('POST', '/pedidos/140/cancelar', { motivo: 'de novo' })).status, 409);
+  t.close();
+});
+
+test('forma de pagamento inválida e código de confirmação', async () => {
+  const t = await setup();
+  assert.equal((await t.req('POST', '/pedidos', pedido({ forma_pagamento: 'Z' }))).status, 400);
+  assert.equal((await t.req('POST', '/pedidos', pedido({ codigo_confirmacao: '0000' }))).status, 400);
+  t.close();
+});
+
+test('token vencido é renovado após 401', async () => {
+  const t = await setup();
+  await t.req('POST', '/cotar', { destino });
+  t.z.expire();
+  const r = await t.req('POST', '/cotar', { destino });
+  assert.equal(r.status, 200);
+  t.close();
+});
+
+test('webhook: segredo errado 404; certo atualiza status', async () => {
+  const t = await setup();
+  await t.req('POST', '/pedidos', pedido());
+  assert.equal((await t.req('POST', '/webhook/errado', { id_mch: 140 }, null)).status, 404);
+  t.z.setStatus('E');
+  assert.equal((await t.req('POST', '/webhook/segredo', { id_mch: 140 }, null)).status, 200);
+  const g = await t.req('GET', '/pedidos/140?atualizar=0');
+  assert.equal(g.json.data.status, 'E');
+  assert.ok(g.json.data.eventos.some((e) => e.origem === 'webhook'));
+  t.close();
+});
+
+test('posição do entregador', async () => {
+  const t = await setup();
+  await t.req('POST', '/pedidos', pedido());
+  const r = await t.req('GET', '/pedidos/140/posicao');
+  assert.equal(r.json.data.lat_condutor, '-1');
+  t.close();
+});

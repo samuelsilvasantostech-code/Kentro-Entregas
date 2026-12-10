@@ -1,0 +1,12 @@
+{
+  "name": "backend-entregas",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Backend de entregas ZL Hub para o omni Nature Farm (uso restrito ao administrador)",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test test/*.test.js"
+  }
+}

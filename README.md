@@ -1,0 +1,52 @@
+# backend-entregas
+
+Backend entre o omni Nature Farm e a API de entregas ZL Hub. Desenho completo: `docs/integracao-entregas-zlhub.md` no repositório consultoria-naturefarm.
+
+**Fase atual:** uso restrito ao administrador/desenvolvedor. Toda rota exige `Authorization: Bearer <ADMIN_TOKEN>`; nada está exposto aos atendentes.
+
+## Rodar
+
+Requer Node 20+ e não tem dependências externas.
+
+```bash
+cp .env.example .env   # preencher ADMIN_TOKEN, ZLHUB_API_KEY, WEBHOOK_SECRET e a partida
+npm start
+npm test               # testes com simulador da ZL Hub (não chama a API real)
+```
+
+## Deploy (Doca)
+
+Build pelo `Dockerfile` da raiz. Porta `3000`, verificação em `/saude`.
+
+- Variáveis no painel do Doca: `ADMIN_TOKEN` (mín. 24 caracteres), `ZLHUB_API_KEY`, `WEBHOOK_SECRET`, `PARTIDA_ENDERECO`, `PARTIDA_BAIRRO`, `PARTIDA_CIDADE`, `PARTIDA_ESTADO` (opcionais: `ZLHUB_EMPRESA_ID`, `PARTIDA_LAT`, `PARTIDA_LNG`, `PARTIDA_COMPLEMENTO`, `PARTIDA_REFERENCIA`).
+- Montar volume persistente em `/data` (pedidos ficam em `/data/entregas.json`); sem volume, os pedidos somem a cada deploy.
+- Depois do primeiro deploy: `POST /admin/registrar-webhook` com `{"base_url":"https://<domínio-no-doca>"}`.
+
+## Rotas
+
+| Método | Rota | O quê |
+|---|---|---|
+| GET | `/saude` | Verificação (pública) |
+| POST | `/cotar` | Estimativa: `{destino:{endereco,bairro,cidade,estado,lat?,lng?}, categoria_id?, com_retorno?, data?, hora?, partida?}` |
+| POST | `/pedidos` | Abre entrega: `{atendimento_id, forma_pagamento, categoria_id, destino, cliente:{nome,telefone}, estimativa, valor_cobrar?, observacao?, codigo_confirmacao?, exigir_codigo_confirmacao?, info_antes_aceite?, data?, hora?}` |
+| GET | `/pedidos?status=&limit=` | Lista pedidos registrados |
+| GET | `/pedidos/:id_mch` | Pedido + eventos (consulta status na ZL Hub, exceto `?atualizar=0`) |
+| GET | `/pedidos/:id_mch/posicao` | Posição do entregador |
+| POST | `/pedidos/:id_mch/cancelar` | `{motivo}` — bloqueado se finalizada/cancelada/não atendida |
+| POST | `/admin/registrar-webhook` | `{base_url}` — registra `<base_url>/webhook/<WEBHOOK_SECRET>` na ZL Hub |
+| POST | `/webhook/:secret` | Recebe eventos da ZL Hub (pública, protegida pelo segredo na URL) |
+
+## Regras aplicadas
+
+- Pedido só com cotação (`estimativa` da resposta de `/cotar`).
+- Uma entrega ativa por atendimento (409 se houver; `permitir_outro: true` libera).
+- `id_externo` da parada = ID do atendimento do omni.
+- Token ZL Hub (3 dias) em memória, renovado antes de vencer e após 401.
+- Webhook: payload bruto é guardado e o status é confirmado em `/status_entrega` (formato do webhook não documentado).
+
+## Pendências (dependem da ZL Hub / Nature Farm)
+
+- Chave de teste válida: a chave publicada na documentação responde "Falha na autenticação" (testado em 10/12/2026).
+- Formato do retorno de `/token` (o código aceita `token`, `access_token`, `response.token`).
+- Lista de `categoria_id`, `empresa_id` (`ZLHUB_EMPRESA_ID`), payload do webhook, endereço(s) de partida.
+- Armazenamento em arquivo JSON serve só para desenvolvimento; trocar por banco antes de abrir aos atendentes.
