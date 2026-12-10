@@ -174,7 +174,7 @@ export function createApp({ cfg, zl, store, log = console }) {
       const r = routes.find((x) => x.method === req.method && x.re.test(url.pathname));
       if (!r) throw new HttpError(404, 'Rota não encontrada');
       if (!r.publico) {
-        const auth = req.headers.authorization || '';
+        const auth = req.headers['x-admin-token'] || req.headers.authorization || '';
         if (!cfg.adminToken || !safeEqual(auth.replace(/^Bearer\s+/i, '').trim(), cfg.adminToken)) throw new HttpError(401, 'Não autorizado');
       }
       let body = {};

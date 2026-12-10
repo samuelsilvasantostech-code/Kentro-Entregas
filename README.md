@@ -2,7 +2,7 @@
 
 Backend entre o omni Nature Farm e a API de entregas ZL Hub. Desenho completo: `docs/integracao-entregas-zlhub.md` no repositório consultoria-naturefarm.
 
-**Fase atual:** uso restrito ao administrador/desenvolvedor. Toda rota exige `Authorization: Bearer <ADMIN_TOKEN>`; nada está exposto aos atendentes.
+**Fase atual:** uso restrito ao administrador/desenvolvedor. Toda rota exige `Authorization: Bearer <ADMIN_TOKEN>` (ou `X-Admin-Token: <ADMIN_TOKEN>`); nada está exposto aos atendentes.
 
 ## Rodar
 

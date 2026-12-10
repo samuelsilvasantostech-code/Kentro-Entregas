@@ -41,7 +41,7 @@ async function setup() {
     const res = await fetch(base + path, { method, headers: { 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) }, body: body ? JSON.stringify(body) : undefined });
     return { status: res.status, json: await res.json() };
   };
-  return { z, req, close: () => server.close() };
+  return { z, req, base, close: () => server.close() };
 }
 
 const destino = { endereco: 'Rua B, 2', bairro: 'Jaraguá', cidade: 'Montes Claros', estado: 'MG' };
@@ -58,6 +58,8 @@ test('rotas exigem token de administrador', async () => {
   assert.equal((await t.req('GET', '/pedidos', null, null)).status, 401);
   assert.equal((await t.req('GET', '/pedidos', null, 'errado')).status, 401);
   assert.equal((await t.req('GET', '/saude', null, null)).status, 200);
+  const base = t.base;
+  assert.equal((await fetch(base + '/pedidos', { headers: { 'x-admin-token': ADMIN } })).status, 200);
   t.close();
 });
 
