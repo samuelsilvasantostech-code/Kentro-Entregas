@@ -1,0 +1,239 @@
+<!-- Entregas (kentro.entregas) — aba "Entrega" no painel lateral do atendimento (contribuição chatPanel).
+     O host do omni busca este HTML, injeta o SDK `omni` e o monta num iframe sandbox de origem opaca.
+     Fala só com o backend Kentro_entregas (mesma origem do manifest), que guarda a chave da ZL Hub.
+     Fase 1: uso restrito ao administrador (filtro da instalação + token da config). -->
+<style>
+  :root { --p: var(--ext-color-primary, #2f7d32); --on: var(--ext-color-on-primary, #fff); --tx: var(--ext-color-text, #0f172a); --mu: var(--ext-color-text-muted, #64748b); --bd: #e2e8f0; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 13px/1.4 var(--ext-font-family, system-ui, -apple-system, "Segoe UI", sans-serif); color: var(--tx); background: transparent; }
+  .w { padding: 12px; }
+  h3 { font-size: 13px; margin: 14px 0 6px; text-transform: uppercase; letter-spacing: .03em; color: var(--mu); }
+  label { display: block; font-size: 12px; color: var(--mu); margin: 6px 0 2px; }
+  input, select, textarea { width: 100%; padding: 7px 8px; border: 1px solid var(--bd); border-radius: 8px; font: inherit; color: inherit; background: #fff; }
+  textarea { resize: vertical; min-height: 44px; }
+  .row { display: flex; gap: 8px; } .row > * { flex: 1; }
+  button { border: 0; border-radius: 8px; padding: 9px 12px; font: inherit; font-weight: 600; cursor: pointer; background: var(--p); color: var(--on); width: 100%; margin-top: 10px; }
+  button.sec { background: #eef2f7; color: var(--tx); } button.dg { background: #fdecec; color: #b42318; }
+  button:disabled { opacity: .5; cursor: default; }
+  .card { border: 1px solid var(--bd); border-radius: 10px; padding: 10px; margin-top: 10px; background: #fff; }
+  .big { font-size: 20px; font-weight: 700; }
+  .mu { color: var(--mu); font-size: 12px; }
+  .err { color: #b42318; background: #fdecec; border-radius: 8px; padding: 8px; margin-top: 8px; white-space: pre-wrap; }
+  .tag { display: inline-block; padding: 2px 8px; border-radius: 99px; background: #eef2f7; font-size: 12px; font-weight: 600; }
+  .hidden { display: none; }
+  details { margin-top: 14px; } summary { cursor: pointer; color: var(--mu); font-size: 12px; } pre { font-size: 11px; white-space: pre-wrap; word-break: break-all; }
+</style>
+<div class="w" id="app"><div class="mu">Carregando…</div></div>
+<script>
+(function () {
+  'use strict';
+  var FORMAS = [['X', 'Pix'], ['D', 'Dinheiro'], ['C', 'Crédito (máquina)'], ['B', 'Débito (máquina)'], ['F', 'Faturado'], ['V', 'Voucher'], ['T', 'eTicket'], ['P', 'PicPay'], ['H', 'WhatsApp'], ['R', 'Carteira de créditos']];
+  var FINAIS = ['F', 'C', 'N'];
+  var API = new URL('..', document.baseURI).href.replace(/\/$/, '');   // backend = origem do manifest (/ext/..)
+  var st = { ctx: null, chat: null, lojas: [], cotacao: null, pedidos: [], ocupado: false };
+  var app = document.getElementById('app');
+
+  function el(tag, attrs, kids) {
+    var e = document.createElement(tag);
+    Object.keys(attrs || {}).forEach(function (k) { if (k === 'text') e.textContent = attrs[k]; else if (k.slice(0, 2) === 'on') e[k] = attrs[k]; else e.setAttribute(k, attrs[k]); });
+    (kids || []).forEach(function (c) { if (c) e.appendChild(c); });
+    return e;
+  }
+  function $(id) { return document.getElementById(id); }
+  function resize() { try { omni.ui.resize(document.documentElement.scrollHeight + 8); } catch (_) {} }
+  function toast(m, t) { try { omni.ui.toast(m, t || 'info'); } catch (_) {} }
+  function brl(v) { return Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }); }
+
+  // HTTP: fetch direto; se a rede falhar no sandbox, usa a ponte do host (omni.http.request).
+  function api(method, path, body) {
+    var headers = { 'Content-Type': 'application/json', 'X-Admin-Token': (st.ctx && st.ctx.config && st.ctx.config.token) || '' };
+    var texto = body ? JSON.stringify(body) : undefined;
+    return fetch(API + path, { method: method, headers: headers, body: texto, credentials: 'omit' })
+      .then(function (r) { return r.text().then(function (t) { return { status: r.status, body: t }; }); })
+      .catch(function () {
+        if (!(window.omni && omni.http && omni.http.request)) throw new Error('Sem conexão com o backend de entregas.');
+        return omni.http.request({ url: API + path, method: method, headers: headers, body: texto, timeout: 30000 });
+      })
+      .then(function (r) {
+        var j = null; try { j = typeof r.body === 'string' ? JSON.parse(r.body) : r.body; } catch (_) {}
+        if (!j) throw new Error('Resposta inesperada do backend (' + r.status + ').');
+        if (!j.ok) {
+          var msg = j.erro || 'Falha';
+          if (j.campos) msg += ': ' + j.campos.join(', ');
+          if (j.origem === 'zlhub') msg = 'ZL Hub: ' + msg;
+          throw new Error(msg);
+        }
+        return j.data;
+      });
+  }
+
+  // O formato do atendimento no SDK não é documentado aqui: tenta os nomes comuns.
+  function pick(o, caminhos) {
+    for (var i = 0; i < caminhos.length; i++) {
+      var v = caminhos[i].split('.').reduce(function (a, k) { return a == null ? a : a[k]; }, o);
+      if (v != null && v !== '') return String(v);
+    }
+    return '';
+  }
+  function dadosDoChat(c) {
+    return {
+      id: pick(c, ['id', 'chatId', 'chat_id']),
+      nome: pick(c, ['contact.name', 'contact.nome', 'contactName', 'name', 'nome']),
+      telefone: pick(c, ['contact.number', 'contact.phone', 'contact.telefone', 'number', 'phone', 'telefone', 'fromNumber']),
+    };
+  }
+
+  function erro(msg) { var e = $('erro'); e.textContent = msg; e.classList.toggle('hidden', !msg); resize(); }
+  function ocupado(b) { st.ocupado = b; Array.prototype.forEach.call(app.querySelectorAll('button'), function (x) { x.disabled = b; }); }
+
+  function render() {
+    var d = dadosDoChat(st.chat || {});
+    app.textContent = '';
+    if (!d.id) { app.appendChild(el('div', { class: 'mu', text: 'Abra um atendimento para preparar a entrega.' })); return resize(); }
+
+    var ativos = st.pedidos.filter(function (p) { return FINAIS.indexOf(p.status) < 0; });
+    app.appendChild(el('div', { id: 'pedidos' }, st.pedidos.map(cardPedido)));
+
+    var form = el('div', { id: 'form', class: ativos.length ? 'hidden' : '' }, [
+      el('h3', { text: 'Nova entrega' }),
+      el('label', { text: 'Loja de saída' }),
+      el('select', { id: 'loja' }, [el('option', { value: '', text: 'Selecione…' })].concat(st.lojas.map(function (l) { return el('option', { value: l.id, text: l.nome }); }))),
+      el('div', { class: 'row' }, [
+        el('div', {}, [el('label', { text: 'Cliente' }), el('input', { id: 'nome', value: d.nome })]),
+        el('div', {}, [el('label', { text: 'Telefone' }), el('input', { id: 'tel', value: d.telefone })]),
+      ]),
+      el('label', { text: 'Endereço (rua e número)' }), el('input', { id: 'end', placeholder: 'Rua Exemplo, 123' }),
+      el('div', { class: 'row' }, [
+        el('div', {}, [el('label', { text: 'Bairro' }), el('input', { id: 'bairro' })]),
+        el('div', {}, [el('label', { text: 'Complemento' }), el('input', { id: 'compl' })]),
+      ]),
+      el('div', { class: 'row' }, [
+        el('div', {}, [el('label', { text: 'Cidade' }), el('input', { id: 'cidade', value: 'Montes Claros' })]),
+        el('div', { style: 'max-width:70px' }, [el('label', { text: 'UF' }), el('input', { id: 'uf', value: 'MG', maxlength: '2' })]),
+      ]),
+      el('label', { text: 'Referência' }), el('input', { id: 'ref' }),
+      el('div', { class: 'row' }, [
+        el('div', {}, [el('label', { text: 'Categoria (ID ZL Hub)' }), el('input', { id: 'cat', type: 'number', min: '1' })]),
+        el('div', {}, [el('label', { text: 'Pagamento' }), el('select', { id: 'forma' }, FORMAS.map(function (f) { return el('option', { value: f[0], text: f[1] }); }))]),
+      ]),
+      el('label', { text: 'Valor a cobrar do cliente (R$, opcional)' }), el('input', { id: 'valor', type: 'number', step: '0.01', min: '0' }),
+      el('label', { text: 'Observação para o entregador' }), el('textarea', { id: 'obs', maxlength: '300' }),
+      el('button', { id: 'btCotar', text: 'Cotar entrega', onclick: cotar }),
+      el('div', { id: 'cot' }),
+    ]);
+    app.appendChild(form);
+    app.appendChild(el('div', { id: 'erro', class: 'err hidden' }));
+    app.appendChild(el('details', {}, [el('summary', { text: 'Diagnóstico (admin)' }), el('pre', { text: 'Atendimento: ' + JSON.stringify(st.chat, null, 1) })]));
+    // Muda qualquer campo → cotação anterior deixa de valer.
+    Array.prototype.forEach.call(form.querySelectorAll('input,select,textarea'), function (i) { i.addEventListener('input', function () { if (st.cotacao) { st.cotacao = null; $('cot').textContent = ''; resize(); } }); });
+    if (st.lojas.length === 1) $('loja').value = st.lojas[0].id;
+    resize();
+  }
+
+  function cardPedido(p) {
+    var ativo = FINAIS.indexOf(p.status) < 0;
+    var loja = st.lojas.filter(function (l) { return l.id === p.loja_id; })[0];
+    return el('div', { class: 'card' }, [
+      el('div', {}, [el('span', { class: 'tag', text: p.status_nome || p.status }), el('span', { class: 'mu', text: '  OS ' + p.id_mch })]),
+      el('div', { class: 'mu', text: (loja ? loja.nome + ' → ' : '') + (p.destino ? p.destino.endereco + ', ' + p.destino.bairro : '') }),
+      p.estimativa ? el('div', { class: 'mu', text: brl(p.estimativa.estimativa_valor) + ' · ' + p.estimativa.estimativa_minutos + ' min · ' + p.estimativa.estimativa_km + ' km' }) : null,
+      ativo ? el('div', { class: 'row' }, [
+        el('button', { class: 'sec', text: 'Atualizar', onclick: function () { atualizar(p.id_mch); } }),
+        el('button', { class: 'dg', text: 'Cancelar', onclick: function () { cancelar(p.id_mch); } }),
+      ]) : null,
+    ]);
+  }
+
+  function valores() {
+    var d = dadosDoChat(st.chat);
+    var v = {
+      loja_id: $('loja').value,
+      destino: { endereco: $('end').value.trim(), bairro: $('bairro').value.trim(), cidade: $('cidade').value.trim(), estado: $('uf').value.trim().toUpperCase(), complemento: $('compl').value.trim(), referencia: $('ref').value.trim() },
+      cliente: { nome: $('nome').value.trim(), telefone: $('tel').value.trim() },
+      forma_pagamento: $('forma').value,
+      observacao: $('obs').value.trim(),
+      atendimento_id: d.id,
+    };
+    if ($('cat').value) v.categoria_id = Number($('cat').value);
+    if ($('valor').value) v.valor_cobrar = Number($('valor').value);
+    var falta = [];
+    if (!v.loja_id) falta.push('loja');
+    if (!v.destino.endereco) falta.push('endereço'); if (!v.destino.bairro) falta.push('bairro');
+    if (!v.destino.cidade) falta.push('cidade'); if (v.destino.estado.length !== 2) falta.push('UF');
+    return { v: v, falta: falta };
+  }
+
+  function cotar() {
+    if (st.ocupado) return;
+    var r = valores(); erro('');
+    if (r.falta.length) return erro('Preencha: ' + r.falta.join(', '));
+    ocupado(true);
+    api('POST', '/cotar', { loja_id: r.v.loja_id, destino: r.v.destino, categoria_id: r.v.categoria_id })
+      .then(function (c) {
+        st.cotacao = { estimativa_valor: c.estimativa_valor, estimativa_minutos: c.estimativa_minutos, estimativa_km: c.estimativa_km };
+        var box = $('cot'); box.textContent = '';
+        box.appendChild(el('div', { class: 'card' }, [
+          el('div', { class: 'big', text: brl(c.estimativa_valor) }),
+          el('div', { class: 'mu', text: c.estimativa_minutos + ' min · ' + c.estimativa_km + ' km' + (c.categoria_nome ? ' · ' + c.categoria_nome : '') }),
+          el('div', { class: 'mu', text: 'Saída: ' + (c.loja && c.loja.nome) + ' → ' + r.v.destino.endereco + ', ' + r.v.destino.bairro }),
+          el('button', { id: 'btPedir', text: 'Confirmar e pedir entrega', onclick: pedir }),
+        ]));
+      })
+      .catch(function (e) { erro(e.message); })
+      .then(function () { ocupado(false); resize(); });
+  }
+
+  function pedir() {
+    if (st.ocupado || !st.cotacao) return;
+    var r = valores(); erro('');
+    if (r.falta.length) return erro('Preencha: ' + r.falta.join(', '));
+    if (!r.v.categoria_id) return erro('Informe a categoria para pedir a entrega.');
+    if (!r.v.cliente.nome || !r.v.cliente.telefone) return erro('Informe nome e telefone do cliente.');
+    if (!confirm('Pedir entrega de ' + brl(st.cotacao.estimativa_valor) + ' para ' + r.v.destino.endereco + ', ' + r.v.destino.bairro + '?')) return;
+    ocupado(true);
+    var body = Object.assign({}, r.v, { estimativa: st.cotacao });
+    api('POST', '/pedidos', body)
+      .then(function (p) { toast('Entrega pedida (OS ' + p.id_mch + ')', 'success'); st.cotacao = null; return carregarPedidos(); })
+      .catch(function (e) { erro(e.message); ocupado(false); });
+  }
+
+  function atualizar(id) {
+    if (st.ocupado) return; ocupado(true);
+    api('GET', '/pedidos/' + encodeURIComponent(id)).then(carregarPedidos).catch(function (e) { erro(e.message); ocupado(false); });
+  }
+
+  function cancelar(id) {
+    if (st.ocupado) return;
+    var motivo = prompt('Motivo do cancelamento da OS ' + id + ':');
+    if (!motivo || !motivo.trim()) return;
+    ocupado(true);
+    api('POST', '/pedidos/' + encodeURIComponent(id) + '/cancelar', { motivo: motivo.trim() })
+      .then(function () { toast('Entrega cancelada', 'info'); return carregarPedidos(); })
+      .catch(function (e) { erro(e.message); ocupado(false); });
+  }
+
+  function carregarPedidos() {
+    var d = dadosDoChat(st.chat || {});
+    if (!d.id) { st.pedidos = []; render(); return Promise.resolve(); }
+    return api('GET', '/pedidos?atendimento_id=' + encodeURIComponent(d.id))
+      .then(function (l) { st.pedidos = l || []; })
+      .catch(function (e) { st.pedidos = []; setTimeout(function () { erro(e.message); }, 0); })
+      .then(function () { st.ocupado = false; render(); });
+  }
+
+  function trocarChat(chat) { st.chat = chat || null; st.cotacao = null; return carregarPedidos(); }
+
+  if (!window.omni || typeof omni.ready !== 'function') { app.textContent = 'Abra pelo omni, no painel do atendimento.'; return; }
+  omni.ready(function (ctx) {
+    st.ctx = ctx || {};
+    if (!st.ctx.config || !st.ctx.config.token) { app.textContent = 'Extensão sem token configurado (config "token").'; return resize(); }
+    try { omni.on('omniChatSelected', function (chat) { trocarChat(chat); }); } catch (_) {}
+    api('GET', '/lojas')
+      .then(function (l) { st.lojas = l || []; })
+      .catch(function (e) { app.textContent = 'Backend de entregas: ' + e.message; resize(); throw e; })
+      .then(function () { return omni.chats.getSelected(); })
+      .then(trocarChat)
+      .catch(function () {});
+  });
+})();
+</script>

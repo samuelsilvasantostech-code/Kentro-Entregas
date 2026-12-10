@@ -23,6 +23,15 @@ Build pelo `Dockerfile` da raiz. Porta `3000`, verificação em `/saude`.
 - Montar volume persistente em `/data` (pedidos ficam em `/data/entregas.json`); sem volume, os pedidos somem a cada deploy.
 - Depois do primeiro deploy: `POST /admin/registrar-webhook` com `{"base_url":"https://<domínio-no-doca>"}`.
 
+## Extensão do omni
+
+Arquivos em `extensao/`, servidos pelo próprio backend em `/ext/` (com CORS, exigido pelo omni):
+
+- Manifest: `https://<domínio>/ext/manifest.json`
+- Aba **Entrega** no painel lateral do atendimento (`chatPanel` → `painel.html`): escolher loja, preencher destino, cotar, confirmar o pedido, acompanhar e cancelar.
+- Config da instalação: `token` (secret) = valor do `ADMIN_TOKEN`.
+- Fase 1: instalar com `filters.include.userIds` só com o administrador.
+
 ## Rotas
 
 | Método | Rota | O quê |
@@ -31,7 +40,7 @@ Build pelo `Dockerfile` da raiz. Porta `3000`, verificação em `/saude`.
 | GET | `/lojas` | Lojas cadastradas |
 | POST | `/cotar` | Estimativa: `{loja_id, destino:{endereco,bairro,cidade,estado,lat?,lng?}, categoria_id?, com_retorno?, data?, hora?}` |
 | POST | `/pedidos` | Abre entrega: `{loja_id, atendimento_id, forma_pagamento, categoria_id, destino, cliente:{nome,telefone}, estimativa, valor_cobrar?, observacao?, codigo_confirmacao?, exigir_codigo_confirmacao?, info_antes_aceite?, data?, hora?}` |
-| GET | `/pedidos?status=&loja_id=&limit=` | Lista pedidos registrados |
+| GET | `/pedidos?status=&loja_id=&atendimento_id=&limit=` | Lista pedidos registrados |
 | GET | `/pedidos/:id_mch` | Pedido + eventos (consulta status na ZL Hub, exceto `?atualizar=0`) |
 | GET | `/pedidos/:id_mch/posicao` | Posição do entregador |
 | POST | `/pedidos/:id_mch/cancelar` | `{motivo}` — bloqueado se finalizada/cancelada/não atendida |

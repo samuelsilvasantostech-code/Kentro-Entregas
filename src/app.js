@@ -1,5 +1,12 @@
 // Rotas HTTP do backend de entregas. Toda rota (exceto /saude e /webhook) exige ADMIN_TOKEN.
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const EXT_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'extensao');
+const MIME = { '.json': 'application/json; charset=utf-8', '.html': 'text/html; charset=utf-8', '.svg': 'image/svg+xml', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
+const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET,POST,OPTIONS', 'access-control-allow-headers': 'authorization,content-type,x-admin-token', 'access-control-max-age': '600' };
 import { ZlHubError } from './zlhub.js';
 
 export const STATUS = { D: 'Distribuindo', G: 'Aguardando aceite', A: 'Aceita', S: 'Em espera', E: 'Em andamento', F: 'Finalizada', N: 'Não atendida', C: 'Cancelada', P: 'Pendente' };
@@ -121,7 +128,7 @@ export function createApp({ cfg, zl, store, log = console }) {
     });
   });
 
-  route('GET', '/pedidos', ({ query }) => store.listPedidos({ status: query.get('status') || undefined, loja_id: query.get('loja_id') || undefined, limit: Number(query.get('limit')) || 100 }));
+  route('GET', '/pedidos', ({ query }) => store.listPedidos({ status: query.get('status') || undefined, atendimento_id: query.get('atendimento_id') || undefined, loja_id: query.get('loja_id') || undefined, limit: Number(query.get('limit')) || 100 }));
 
   route('GET', '/pedidos/:id', async ({ params, query }) => {
     const p = store.getPedido(params.id);
@@ -169,7 +176,18 @@ export function createApp({ cfg, zl, store, log = console }) {
 
   return async function handle(req, res) {
     const url = new URL(req.url, 'http://local');
-    const send = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(obj)); };
+    const send = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', ...CORS }); res.end(JSON.stringify(obj)); };
+    if (req.method === 'OPTIONS') { res.writeHead(204, CORS); return res.end(); }
+    // Arquivos da extensão do omni (públicos: o manifest e o HTML não têm segredo).
+    if (req.method === 'GET' && url.pathname.startsWith('/ext/')) {
+      const rel = path.normalize(decodeURIComponent(url.pathname.slice(5))).replace(/^(\.\.[/\\])+/, '');
+      const file = path.join(EXT_DIR, rel);
+      if (file.startsWith(EXT_DIR + path.sep) && fs.existsSync(file) && fs.statSync(file).isFile()) {
+        res.writeHead(200, { 'content-type': MIME[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-cache', ...CORS });
+        return res.end(fs.readFileSync(file));
+      }
+      return send(404, { ok: false, erro: 'Arquivo não encontrado' });
+    }
     try {
       const r = routes.find((x) => x.method === req.method && x.re.test(url.pathname));
       if (!r) throw new HttpError(404, 'Rota não encontrada');

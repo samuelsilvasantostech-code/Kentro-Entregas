@@ -3,6 +3,7 @@ ENV NODE_ENV=production PORT=3000 DATA_FILE=/data/entregas.json
 WORKDIR /app
 COPY package.json ./
 COPY src ./src
+COPY extensao ./extensao
 RUN mkdir -p /data && chown node:node /data
 USER node
 VOLUME ["/data"]

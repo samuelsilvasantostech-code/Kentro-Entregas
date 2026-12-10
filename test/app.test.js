@@ -188,3 +188,28 @@ test('auto: descobre que a ZL Hub exige Bearer', async () => {
   const r2 = await zl.estimativa({});
   assert.equal(r2.estimativa_valor, 1);
 });
+
+test('extensão: manifest e HTML públicos com CORS; sem path traversal', async () => {
+  const t = await setup();
+  const m = await fetch(t.base + '/ext/manifest.json');
+  assert.equal(m.status, 200);
+  assert.equal(m.headers.get('access-control-allow-origin'), '*');
+  const j = await m.json();
+  assert.equal(j.manifestVersion, 1);
+  assert.equal(j.contributions[0].type, 'chatPanel');
+  assert.equal((await fetch(t.base + '/ext/painel.html')).status, 200);
+  assert.equal((await fetch(t.base + '/ext/..%2Fsrc%2Fapp.js')).status, 404);
+  assert.equal((await fetch(t.base + '/ext/../package.json')).status, 404);
+  const o = await fetch(t.base + '/cotar', { method: 'OPTIONS' });
+  assert.equal(o.status, 204);
+  assert.match(o.headers.get('access-control-allow-headers'), /x-admin-token/);
+  t.close();
+});
+
+test('filtra pedidos por atendimento', async () => {
+  const t = await setup();
+  await t.req('POST', '/pedidos', pedido());
+  assert.equal((await t.req('GET', '/pedidos?atendimento_id=999')).json.data.length, 1);
+  assert.equal((await t.req('GET', '/pedidos?atendimento_id=1')).json.data.length, 0);
+  t.close();
+});

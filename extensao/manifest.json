@@ -1,0 +1,28 @@
+{
+  "manifestVersion": 1,
+  "id": "kentro.entregas",
+  "version": "0.1.0",
+  "sdk": "1.x",
+  "name": "Entregas",
+  "description": "Cotação e pedido de entrega (ZL Hub) direto do atendimento.",
+  "author": { "name": "Kentro" },
+  "icon": "assets/icon.svg",
+  "config": [
+    {
+      "key": "token",
+      "label": "Token de acesso ao backend de entregas",
+      "type": "secret",
+      "required": true,
+      "help": "Mesmo valor da variável ADMIN_TOKEN do backend Kentro_entregas no Doca."
+    }
+  ],
+  "contributions": [
+    {
+      "id": "entregas_painel",
+      "type": "chatPanel",
+      "title": "Entrega",
+      "icon": "assets/icon.svg",
+      "url": "painel.html"
+    }
+  ]
+}
