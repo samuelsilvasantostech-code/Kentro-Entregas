@@ -10,6 +10,10 @@ if (fs.existsSync('.env')) for (const l of fs.readFileSync('.env', 'utf8').split
   if (m && process.env[m[1]] === undefined) process.env[m[1]] = m[2];
 }
 const env = process.env;
+// Remove espaços e aspas acidentais em volta dos valores colados no painel.
+for (const k of ['ADMIN_TOKEN', 'WEBHOOK_SECRET', 'ZLHUB_API_KEY', 'ZLHUB_BASE_URL', 'ZLHUB_EMPRESA_ID']) {
+  if (typeof env[k] === 'string') env[k] = env[k].trim().replace(/^(['"])(.*)\1$/, '$2').trim();
+}
 const cfg = {
   adminToken: env.ADMIN_TOKEN,
   webhookSecret: env.WEBHOOK_SECRET,
@@ -38,4 +42,5 @@ if (!cfg.adminToken || cfg.adminToken.length < 24) { console.error('ADMIN_TOKEN 
 const zl = createZlHub({ baseUrl: env.ZLHUB_BASE_URL || 'https://integracao.zlhub.com.br', apiKey: env.ZLHUB_API_KEY });
 const store = createStore(env.DATA_FILE || './data/entregas.json');
 const port = Number(env.PORT) || 3000;
-http.createServer(createApp({ cfg, zl, store })).listen(port, () => console.log(`backend-entregas na porta ${port}`));
+http.createServer(createApp({ cfg, zl, store })).listen(port, () =>
+  console.log(`backend-entregas na porta ${port} | ADMIN_TOKEN ${cfg.adminToken.length} caracteres | lojas: ${cfg.lojas.map((l) => l.id).join(', ') || 'nenhuma'} | webhook ${cfg.webhookSecret ? 'ok' : 'SEM SEGREDO'} | ZL Hub ${env.ZLHUB_API_KEY ? 'chave ok' : 'SEM CHAVE'}`));

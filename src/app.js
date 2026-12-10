@@ -175,7 +175,7 @@ export function createApp({ cfg, zl, store, log = console }) {
       if (!r) throw new HttpError(404, 'Rota não encontrada');
       if (!r.publico) {
         const auth = req.headers.authorization || '';
-        if (!cfg.adminToken || !safeEqual(auth.replace(/^Bearer\s+/i, ''), cfg.adminToken)) throw new HttpError(401, 'Não autorizado');
+        if (!cfg.adminToken || !safeEqual(auth.replace(/^Bearer\s+/i, '').trim(), cfg.adminToken)) throw new HttpError(401, 'Não autorizado');
       }
       let body = {};
       if (req.method === 'POST') {
